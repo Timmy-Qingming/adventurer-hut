@@ -137,7 +137,7 @@ export const normalizeEquipment = (equipment = {}) => {
     rightHand,
     legs: equipment.legs || accessories.legs || null,
     body,
-    accessory: hand,
+    accessory: leftHand,
     accessories: { head: equipment.head || accessories.head || null, back: equipment.back || accessories.back || null, face: equipment.face || accessories.face || null, hand: leftHand, leftHand, rightHand, legs: equipment.legs || accessories.legs || null, body },
     skin: equipment.skin || 'default',
     title: equipment.title || '见习冒险者',

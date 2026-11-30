@@ -27,9 +27,12 @@ npm run test:e2e
 静态部署到子路径时设置 `BASE_PATH`，例如 GitHub Pages：
 
 ```powershell
-$env:BASE_PATH = '/vibe-coding-scaffold/'
+$env:BASE_PATH = '/adventurer-hut/'
 npm run build
+Remove-Item Env:\BASE_PATH
 ```
+
+合入 `main` 的 PR 会自动执行 Pages 子路径构建和 Chromium 全量回归。要阻止失败的 PR 合并，需在 GitHub 的 `main` 分支规则中将 `Pages build and Chromium E2E` 设为必需检查。
 
 ## 当前能力
 
