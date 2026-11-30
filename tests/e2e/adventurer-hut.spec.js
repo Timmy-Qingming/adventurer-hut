@@ -26,6 +26,19 @@ test('同名循环悬赏只向点击的当期添加子任务', async ({ page }) 
   await page.reload();
   expect(await childrenById()).toEqual({ today: ['整理本期笔记'], future: [] });
   await expect(card).toHaveAttribute('data-task-id', 'today');
+  const start = card.getByRole('button', { name: /开始挑战/ });
+  await start.click();
+  await expect(page.locator('.toast')).toContainText('请先完成子任务');
+  await expect(start).toBeVisible();
+  await card.getByRole('button', { name: /展开子任务/ }).click();
+  await card.getByRole('button', { name: /整理本期笔记/ }).click();
+  await expect(start).toHaveAccessibleDescription(/1\/1.*可以开始/);
+  await page.reload();
+  await expect(start).toHaveAccessibleDescription(/1\/1.*可以开始/);
+  await start.click();
+  await expect(card.getByRole('button', { name: /完成悬赏/ })).toBeVisible();
+  const statuses = await page.evaluate(() => Object.fromEntries(JSON.parse(localStorage.getItem('adventurer-hut-state')).tasks.map(task => [task.id, task.status])));
+  expect(statuses).toEqual({ today: 'in-progress', future: 'open' });
 });
 
 test('冒险者可以召唤、完成并保留悬赏进度', async ({ page }) => {

@@ -285,6 +285,43 @@ function FutureTaskPreview({ tasks, anchorDate, onMoveToToday, onOpenDate }) {
   return <section className="future-preview" aria-label="未来三天预览"><div className="future-preview-heading"><div><p className="eyebrow">NEXT THREE DAYS</p><h2>即将到来</h2></div><span>轻装查看未来安排</span></div><div className="future-preview-grid">{grouped.map(({ date, tasks: dayTasks }) => <button className="future-day" key={dateKey(date)} onClick={() => onOpenDate(dateKey(date))}><header><strong>{date.getMonth() + 1}月{date.getDate()}日</strong><small>{['日', '一', '二', '三', '四', '五', '六'][date.getDay()]} · {dayTasks.length} 项</small></header>{dayTasks.length ? dayTasks.map((task) => <span className="future-task" key={task.id} onContextMenu={(event) => { event.preventDefault(); onMoveToToday(task); }}><i>{typeMeta[task.type]?.icon || '✦'}</i><b>{task.content}</b><time>{new Date(getTaskDeadline(task)).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time><em onClick={(event) => { event.stopPropagation(); onMoveToToday(task); }}>移至今日</em></span>) : <small className="future-empty">暂无悬赏</small>}</button>)}</div></section>;
 }
 
+const incompleteSubtaskNotice = '当前任务子任务未全部完成哦，请先完成子任务再开始大悬赏哦';
+const hasIncompleteSubtasks = (task) => Array.isArray(task.subTasks) && task.subTasks.some((subTask) => !subTask.done);
+
+function TaskCard({ task, now, expanded, deleting, onExpand, onAddChild, onToggleChild, onAdvance, onDelete }) {
+  const deadlineAt = getTaskDeadline(task);
+  const expired = deadlineAt <= now;
+  const open = task.status === 'open';
+  const subTasks = Array.isArray(task.subTasks) ? task.subTasks : [];
+  const done = subTasks.filter((child) => child.done).length;
+  const incomplete = hasIncompleteSubtasks(task);
+  const monster = task.monster || getMonster(task.type, task.difficulty);
+  const hintId = `quest-hint-${task.id}`;
+
+  return <article className={`quest-card ${typeMeta[task.type]?.color || 'teal'} monster-${getReminderStage(deadlineAt, now)} ${open ? '' : 'in-progress'} ${expired ? 'expired' : ''} ${deleting ? 'deleting' : ''}`} data-task-id={task.id} data-monster={monster.name}>
+    <div className="quest-icon" aria-label={monster.name} title={monster.description || monster.name}>{monster.emoji}<small className="monster-name">{monster.name}</small></div>
+    <div className="quest-content">
+      <div className="quest-meta"><span>{task.type} · {task.difficulty}</span><small>+{task.exp} EXP · 体力 -{task.staminaCost ?? 1}{task.warningExtensionHours ? ` · 预警 +${task.warningExtensionHours} 小时` : ''} · {formatRemaining(deadlineAt, now)}</small></div>
+      <div className="quest-title-row"><h3>{task.content}</h3>{subTasks.length > 0
+        ? <button className="expand-task-button" onClick={() => onExpand(task.id)} aria-expanded={expanded}>{expanded ? '收起子任务' : `展开子任务 ${done}/${subTasks.length}`}</button>
+        : <button className="expand-task-button" onClick={() => onAddChild(task.id)}>创建子任务</button>}</div>
+      {subTasks.length > 0 && <div className="subtask-progress">
+        <span aria-hidden="true">{'▓'.repeat(done)}{'░'.repeat(subTasks.length - done)}</span>
+        <small id={hintId} aria-live="polite">子任务 {done}/{subTasks.length}{open && (incomplete ? ' · 请先完成子任务' : ' · 可以开始大悬赏')}</small>
+      </div>}
+      {expanded && <div className="subtask-list">
+        {subTasks.map((child) => <button key={child.id} className={child.done ? 'done' : ''} aria-pressed={child.done} onClick={() => onToggleChild(task.id, child.id)}><span>{child.done ? '✓' : '○'}</span>{child.content}</button>)}
+        <button className="create-subtask-button" onClick={() => onAddChild(task.id)}>＋ 创建子任务</button>
+      </div>}
+      <div className="quest-foot">
+        <span>赏金 <b>◉ {task.reward}</b></span>
+        <button disabled={!open && incomplete} aria-describedby={subTasks.length ? hintId : undefined} title={open && incomplete ? incompleteSubtaskNotice : undefined} onClick={() => onAdvance(task)}>{open ? '开始挑战' : expired ? '补卡完成' : '完成悬赏'} <span>→</span></button>
+        <button className="delete-button" onClick={() => onDelete(task.id)} aria-label={`删除任务 ${task.content}`}>×</button>
+      </div>
+    </div>
+  </article>;
+}
+
 function App() {
   const [state, setState] = useState(loadState);
   const [isModalOpen, setModalOpen] = useState(false);
@@ -457,40 +494,6 @@ function App() {
   }, [state.pets, wardrobeTab]);
 
   useEffect(() => {
-    const tasksById = new Map(state.tasks.map(task => [String(task.id), task]));
-    document.querySelectorAll('.quest-card[data-task-id]').forEach((card) => {
-      const startButton = Array.from(card.querySelectorAll('button')).find((button) => button.textContent.includes('开始挑战'));
-      if (startButton) {
-        startButton.disabled = false;
-        startButton.removeAttribute('disabled');
-      }
-      const task = tasksById.get(card.dataset.taskId);
-      if (task) {
-        const hasIncompleteSubTasks = task.status === 'open' && Array.isArray(task.subTasks) && task.subTasks.some((subTask) => !subTask.done);
-        if (hasIncompleteSubTasks && startButton) startButton.title = '当前任务子任务未全部完成哦，请先完成子任务再开始大悬赏哦';
-        const stage = getReminderStage(task.deadlineAt || now, now);
-        const monster = task.monster || getMonster(task.type, task.difficulty);
-        card.classList.remove('monster-sleeping', 'monster-awake', 'monster-urgent', 'monster-warning', 'monster-berserk', 'monster-overdue');
-        card.classList.add(`monster-${stage}`);
-        const icon = card.querySelector('.quest-icon');
-        if (icon) {
-          icon.textContent = monster.emoji;
-          let monsterName = icon.querySelector('.monster-name');
-          if (!monsterName) {
-            monsterName = document.createElement('small');
-            monsterName.className = 'monster-name';
-            icon.appendChild(monsterName);
-          }
-          monsterName.textContent = monster.name;
-          icon.setAttribute('aria-label', monster.name);
-          icon.setAttribute('title', monster.description || monster.name);
-        }
-        card.setAttribute('data-monster', monster.name);
-      }
-    });
-  }, [state.tasks, now, activePanel]);
-
-  useEffect(() => {
     if (!isModalOpen) {
       setParentTaskId(null);
       setEditingTaskId(null);
@@ -597,7 +600,6 @@ function App() {
   const listDate = new Date();
   listDate.setHours(0, 0, 0, 0);
   const openTasks = sortOpenTasks(state.tasks.filter((task) => task.status !== 'done' && sameDate(getTaskDeadline(task), listDate)));
-  const sortedOpenTasks = sortOpenTasks(openTasks);
   const futurePreviewTasks = state.tasks.filter((task) => task.status !== 'done' && task.repeatType !== 'micro' && getTaskDeadline(task) > listDate.getTime() && getTaskDeadline(task) <= listDate.getTime() + 4 * 24 * 60 * 60 * 1000);
   const scheduleTasks = sortOpenTasks(state.tasks.filter((task) => task.status !== 'done' && task.repeatType !== 'micro' && getTaskDeadline(task) <= now + 7 * 24 * 60 * 60 * 1000)).slice(0, 8);
   const calendarTasks = state.tasks.filter((task) => task.status !== 'done');
@@ -811,9 +813,8 @@ function App() {
 
   const completeTask = (task) => {
     if (task.status === 'open') {
-      const subTasks = Array.isArray(task.subTasks) ? task.subTasks : [];
-      if (subTasks.some((subTask) => !subTask.done)) {
-        setNotice('当前任务子任务未全部完成哦，请先完成子任务再开始大悬赏哦');
+      if (hasIncompleteSubtasks(task)) {
+        setNotice(incompleteSubtaskNotice);
         return;
       }
       setState((current) => ({ ...current, tasks: current.tasks.map((item) => item.id === task.id ? { ...item, status: 'in-progress', startedAt: Date.now() } : item) }));
@@ -1069,12 +1070,16 @@ function App() {
           {activePanel === 'wardrobe-modern' && wardrobeTab === 'misc' && <div className="inventory-overview"><p className="section-label">完整道具仓库 · 药水可逐件使用或出售</p><div className="save-tools"><strong>本地存档</strong><small>数据只保存在当前浏览器，不会上传</small><button onClick={exportSave}>导出存档</button><label><span>导入存档</span><input type="file" accept="application/json,.json" onChange={importSave} /></label></div><div className="inventory-overview-grid">{[...ITEM_POOL, ...JOB_DROP_ITEMS, ...shopItems.filter((item) => item.kind === 'potion')].filter((item, index, items) => items.findIndex((candidate) => candidate.id === item.id) === index).map((item) => { const quantity = inventoryCount(state.inventory, item.id); const usable = item.kind === 'potion'; const visible = true; return visible ? <article className={`inventory-stack ${quantity === 0 ? 'unowned' : ''}`} key={item.id}><ItemIcon item={item} /><div><strong>{item.name} ×{quantity}</strong><small>{quantity > 0 ? item.description || '可在背包中管理' : `未获得 · ${item.description || '黑市、抽奖或任务获取'}`}</small></div>{quantity > 0 && usable && <><button disabled={state.status.potionsUsedToday >= 2} onClick={() => useMiscItem(item)}>使用一件</button><button onClick={() => sellMiscItem(item)}>出售一件</button></>}</article> : null; })}</div></div>}
           {activePanel === 'wardrobe-modern' && <div className="subpanel wardrobe-modern"><div className="room-header"><div><p className="eyebrow">WARDROBE MANAGEMENT</p><h2>装备管理中心</h2></div><button className="back-button" onClick={() => setActivePanel('board')}>返回任务墙</button></div><div className="wardrobe-tabs"><button className={wardrobeTab === 'equipment' ? 'active' : ''} onClick={() => setWardrobeTab('equipment')}>装备穿戴</button><button className={wardrobeTab === 'pets' ? 'active' : ''} onClick={() => setWardrobeTab('pets')}>宠物仓库</button><button className={wardrobeTab === 'misc' ? 'active' : ''} onClick={() => setWardrobeTab('misc')}>背包杂项</button></div>{wardrobeTab === 'equipment' && <><div className="slot-filter">{EQUIPMENT_SLOTS.map((slot) => <button key={slot} className={wardrobeSlot === slot ? 'active' : ''} onClick={() => setWardrobeSlot(slot)}>{SLOT_LABELS[slot]}</button>)}</div><div className="wardrobe-section"><p className="section-label">{SLOT_LABELS[wardrobeSlot]} · 同槽位装备互斥</p><div className="wardrobe-grid equipment-grid">{allEquipments.filter((item) => item.slot === wardrobeSlot).map((item) => { const owned = state.inventory.includes(item.id); return <button disabled={!owned} className={`wardrobe-item ${state.equipment[wardrobeSlot] === item.id ? 'equipped' : ''} ${!owned ? 'locked' : ''}`} key={item.id} onClick={() => equipAccessory(item.id)}><ItemIcon item={item} /><small>{item.name}</small><em>{owned ? item.rarity || '普通' : `未获得 · ${item.description || '黑市或抽奖获取'}`}</em>{state.equipment[wardrobeSlot] === item.id && <b>已装备</b>}</button>; })}{allEquipments.filter((item) => item.slot === wardrobeSlot).length === 0 && <div className="empty-state compact-empty"><span>◇</span><p>这个槽位还没有装备</p><small>去黑市或完成任务寻找新物品。</small></div>}</div>{state.equipment[wardrobeSlot] && <button className="unequip-button" onClick={() => unequipSlot(wardrobeSlot)}>卸下当前{SLOT_LABELS[wardrobeSlot]}装备</button>}</div><div className="wardrobe-section"><p className="section-label">当前武器 · {equippedWeapon.name}</p><div className="wardrobe-grid">{['rusty-sword', 'holy-sword', 'fire-staff', 'composite-bow', 'ember-sword', 'moon-staff'].map((weaponId) => { const item = weaponId === 'rusty-sword' ? { name: '旧铁剑', icon: '🛡️', description: '初始装备' } : shopItems.find((shopItem) => shopItem.id === weaponId); if (!item) return null; const owned = state.inventory.includes(weaponId); return <button disabled={!owned} className={`wardrobe-item ${state.equipment.weapon === weaponId ? 'equipped' : ''} ${!owned ? 'locked' : ''}`} key={weaponId} onClick={() => equipWeapon(weaponId)}><ItemIcon item={item} /><small>{item.name}</small><em>{owned ? '已获得' : `未获得 · ${item.description || '黑市获取'}`}</em>{state.equipment.weapon === weaponId && <b>已装备</b>}</button>; })}</div></div></>}{wardrobeTab === 'pets' && <div className="wardrobe-section"><p className="section-label">宠物仓库 · 选择一只陪你冒险</p><div className="pet-vault">{PETS.map((pet) => { const owned = state.pets.includes(pet.id); return <button disabled={!owned} className={`pet-vault-item ${state.activePet === pet.id ? 'active' : ''} ${!owned ? 'locked' : ''}`} key={pet.id} onClick={() => setState((current) => ({ ...current, activePet: pet.id }))}><span>{pet.icon}</span><strong>{pet.name}</strong><small>{owned ? pet.passive : `未获得 · ${pet.unlock === 'task_milestone' ? `完成 ${pet.requirement} 个任务解锁` : '完成彩蛋条件解锁'}`}</small>{state.activePet === pet.id && <b>出战中</b>}</button>; })}</div><button className="unequip-button" onClick={() => setState((current) => ({ ...current, activePet: null }))}>让当前宠物休息</button></div>}{wardrobeTab === 'misc' && <div className="wardrobe-section"><p className="section-label">背包杂项 · 消耗品与可出售物品</p><div className="misc-list">{ownedCatalog.filter((item) => state.inventory.includes(item.id) && ['potion', 'gold'].includes(item.kind)).map((item) => <article className="misc-item" key={item.id}><ItemIcon item={item} /><div><strong>{item.name}</strong><small>{item.description || '背包中的杂项物品'}</small></div>{item.kind === 'potion' && <button onClick={() => useMiscItem(item)}>使用</button>}<button onClick={() => sellMiscItem(item)}>出售</button></article>)}{ownedCatalog.filter((item) => state.inventory.includes(item.id) && ['potion', 'gold'].includes(item.kind)).length === 0 && <div className="empty-state compact-empty"><span>◇</span><p>背包杂项为空</p><small>抽奖和冒险奖励会出现在这里。</small></div>}</div></div>}</div>}
           <div className="equipment-dock" aria-label="当前装备"><button className="dock-pet" onClick={() => openWardrobe('pets')} title="打开宠物仓库"><ItemIcon item={state.activePet ? { icon: getPetMeta(state.activePet).icon, rarity: '稀有' } : null} empty="🐾" /></button>{EQUIPMENT_SLOTS.map((slot) => <button className={`dock-slot ${state.equipment[slot] ? 'filled' : ''}`} key={slot} onClick={() => openWardrobe('equipment', slot)} title={`打开${SLOT_LABELS[slot]}装备`}><ItemIcon item={getItem(state.equipment[slot])} /><small>{SLOT_LABELS[slot]}</small></button>)}<button className="dock-slot filled" onClick={() => openWardrobe('equipment', 'hand')} title="打开武器装备"><ItemIcon item={equippedWeapon} /><small>武器</small></button></div>
-          {activePanel === 'board' && <><div className="room-header"><div><p className="eyebrow">THE QUEST BOARD</p><h2>今日悬赏</h2></div><span className="quest-count">{openTasks.length} 个待处理</span></div><div className="quest-wall">{openTasks.length === 0 ? <div className="empty-state"><span>☾</span><p>任务墙空空如也</p><small>召唤一份悬赏，让小屋重新运转。</small></div> : sortedOpenTasks.map((task) => { const deadlineAt = getTaskDeadline(task); const expired = deadlineAt <= now; return <article className={`quest-card difficulty-${difficultyClass[task.difficulty] || 'normal'} ${typeMeta[task.type]?.color || 'teal'} ${expired ? 'expired' : ''}`} key={task.id}><div className="quest-icon">{typeMeta[task.type]?.icon || '✦'}</div><div className="quest-content"><div className="quest-meta"><span>{task.type} · {task.difficulty}</span><small>+{task.exp} EXP · 体力 -{task.staminaCost ?? 1}{task.warningExtensionHours ? ` · 预警 +${task.warningExtensionHours} 小时` : ''} · {formatRemaining(deadlineAt, now)}</small></div><h3>{task.content}</h3><div className="quest-foot"><span>赏金 <b>◉ {task.reward}</b></span><button disabled={expired} onClick={() => completeTask(task)}>{expired ? '已过期' : '完成悬赏'} <span>→</span></button><button className="delete-button" onClick={() => deleteTask(task.id)} aria-label={`删除任务 ${task.content}`}>×</button></div></div></article>; })}</div><button className="summon-button" onClick={() => setModalOpen(true)}><span>✦</span><div><strong>召唤新的悬赏</strong><small>把现实任务写成冒险咒语</small></div><b>+</b></button><button className="log-link" onClick={() => setActivePanel('log')}>查看冒险日志 →</button></>}
-            {activePanel === 'board' && <><div className="room-header"><div><p className="eyebrow">THE QUEST BOARD</p><h2>今日悬赏</h2></div><span className="quest-count">{openTasks.length} 个待处理</span></div><div className="quest-wall">{openTasks.length === 0 ? <div className="empty-state"><span>☾</span><p>任务墙空空如也</p><small>召唤一份悬赏，让小屋重新运转。</small></div> : openTasks.map((task) => { const deadlineAt = task.deadlineAt || task.createdAt + 24 * 60 * 60 * 1000; const expired = deadlineAt <= now; const subTasks = Array.isArray(task.subTasks) ? task.subTasks : []; const subDone = subTasks.filter((subTask) => subTask.done).length; const allSubTasksDone = subTasks.length === 0 || subDone === subTasks.length; const expanded = expandedTaskIds.includes(task.id); return <article className={`quest-card ${typeMeta[task.type]?.color || 'teal'} ${task.status === 'in-progress' ? 'in-progress' : ''} ${expired ? 'expired' : ''} ${deletingTaskId === task.id ? 'deleting' : ''}`} key={task.id} data-task-id={task.id}><div className="quest-icon">{typeMeta[task.type]?.icon || '✦'}</div><div className="quest-content"><div className="quest-meta"><span>{task.type} · {task.difficulty}</span><small>+{task.exp} EXP · 体力 -{task.staminaCost ?? 1}{task.warningExtensionHours ? ` · 预警 +${task.warningExtensionHours} 小时` : ''} · {formatRemaining(deadlineAt, now)}</small></div>
-              <div className="quest-title-row"><h3>{task.content}</h3>{subTasks.length > 0
-                ? <button className="expand-task-button" onClick={() => toggleTaskExpanded(task.id)} aria-expanded={expanded}>{expanded ? '收起子任务' : `展开子任务 ${subDone}/${subTasks.length}`}</button>
-                : <button className="expand-task-button" type="button" onClick={() => openChildTaskModal(task.id)}>创建子任务</button>}</div>
-              {subTasks.length > 0 && <div className="subtask-progress"><span>{'▓'.repeat(subDone)}{'░'.repeat(subTasks.length - subDone)}</span><small>子任务 {subDone}/{subTasks.length}</small></div>}{expanded && <div className="subtask-list">{subTasks.map((subTask) => <button className={subTask.done ? 'done' : ''} key={subTask.id} onClick={() => toggleSubTask(task.id, subTask.id)}><span>{subTask.done ? '✓' : '○'}</span>{subTask.content}</button>)}<button className="create-subtask-button" onClick={() => openChildTaskModal(task.id)}>＋ 创建子任务</button></div>}<div className="quest-foot"><span>赏金 <b>◉ {task.reward}</b></span><button disabled={!allSubTasksDone} onClick={() => completeTask(task)}>{task.status === 'open' ? '开始挑战' : expired ? '补卡完成' : '完成悬赏'} <span>→</span></button><button className="delete-button" onClick={() => deleteTask(task.id)} aria-label={`删除任务 ${task.content}`}>×</button></div></div></article>; })}</div><button className="summon-button" onClick={() => setModalOpen(true)}><span>✦</span><div><strong>召唤新的悬赏</strong><small>把现实任务写成冒险咒语</small></div><b>+</b></button><button className="log-link" onClick={() => setActivePanel('log')}>查看冒险日志 →</button></>}
+          {activePanel === 'board' && <>
+            <div className="room-header"><div><p className="eyebrow">THE QUEST BOARD</p><h2>今日悬赏</h2></div><span className="quest-count">{openTasks.length} 个待处理</span></div>
+            <div className="quest-wall">{openTasks.length === 0
+              ? <div className="empty-state"><span>☾</span><p>任务墙空空如也</p><small>召唤一份悬赏，让小屋重新运转。</small></div>
+              : openTasks.map((task) => <TaskCard key={task.id} task={task} now={now} expanded={expandedTaskIds.includes(task.id)}
+                deleting={deletingTaskId === task.id} onExpand={toggleTaskExpanded} onAddChild={openChildTaskModal}
+                onToggleChild={toggleSubTask} onAdvance={completeTask} onDelete={deleteTask} />)}</div>
+            <button className="summon-button" onClick={() => setModalOpen(true)}><span>✦</span><div><strong>召唤新的悬赏</strong><small>把现实任务写成冒险咒语</small></div><b>+</b></button>
+            <button className="log-link" onClick={() => setActivePanel('log')}>查看冒险日志 →</button>
+          </>}
           {activePanel === 'log' && <div className="subpanel"><div className="room-header"><div><p className="eyebrow">ADVENTURE LOG</p><h2>完成记录</h2></div><button className="back-button" onClick={() => setActivePanel('board')}>返回任务墙</button></div>{completedTasks.length === 0 ? <div className="empty-state"><span>☾</span><p>还没有完成记录</p><small>先完成一份悬赏，日志会自己长出来。</small></div> : <div className="history-list">{[...completedTasks].reverse().map((task) => <article className="history-item" key={task.id}><span>✓</span><div><strong>{task.content}</strong><small>{task.type} · 获得 {task.reward} 金币 / {task.exp} EXP</small></div></article>)}</div>}</div>}
           {activePanel === 'raffle' && <div className="subpanel"><div className="room-header"><div><p className="eyebrow">RAFFLE ARCHIVE</p><h2>抽奖记录</h2></div><button className="back-button" onClick={() => setActivePanel('board')}>返回任务墙</button></div><div className="raffle-summary"><strong>已抽 {state.raffle.draws} 次</strong><span>史诗保底进度 {state.raffle.pity}/{RAFFLE_CONFIG.pityDraws}</span></div>{state.raffle.history.length === 0 ? <div className="empty-state"><span>✧</span><p>还没有抽奖记录</p><small>去黑市召唤一次魔法灵，记录会留在这里。</small></div> : <div className="raffle-history">{state.raffle.history.map((entry, index) => <article className={`raffle-history-item rarity-${entry.rarity}`} key={`${entry.timestamp}-${index}`}><span className="history-icon">{entry.icon}</span><div><strong>{entry.name}</strong><small>{entry.rarity} · {entry.duplicate ? '重复转化 +20 金币' : '已收入背包'} · {new Date(entry.timestamp).toLocaleString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</small></div></article>)}</div>}</div>}
           {activePanel === 'shop' && <div className="subpanel"><div className="room-header"><div><p className="eyebrow">THE BLACK MARKET</p><h2>小屋黑市</h2></div><button className="back-button" onClick={() => setActivePanel('board')}>返回任务墙</button></div><p className="panel-intro">魔法灵只接受金币，不接受拖延。{state.character.job === 'mage' && ' 大魔导士享受商品 8 折，抽奖 9 折。'}</p><article className={`raffle-panel ${raffleResult ? `rarity-${raffleResult.rarity}` : ''}`}><span className="shop-icon">🎁</span><div><strong>魔法灵抽奖</strong><small>{raffleResult ? `最近获得：${raffleResult.rarity} · ${raffleResult.icon} ${raffleResult.name}` : '随机获得药水、饰品或武器'} · 已抽 {state.raffle.draws} 次 · 保底 {state.raffle.pity}/{RAFFLE_CONFIG.pityDraws}</small></div><button className="buy-button" onClick={drawRaffle}>{state.character.job === 'mage' ? '45 ◉' : '50 ◉'}</button></article><div className="shop-list">{shopItems.map((item) => { const price = jobLogic.getShopPrice(item.price); const locked = item.job && item.job !== state.character.job; return <article className={`shop-item ${locked ? 'locked' : ''}`} key={item.id}><span className="shop-icon">{item.icon}</span><div><strong>{item.name}</strong><small>{locked ? `仅限${jobConfigs[item.job].name}` : item.description}</small></div><button className="buy-button" disabled={locked} onClick={() => buyItem(item)}>{locked ? '职业限定' : item.kind === 'potion' ? `${price} ◉` : state.inventory.includes(item.id) ? '已拥有' : `${price} ◉`}</button></article>; })}</div></div>}
